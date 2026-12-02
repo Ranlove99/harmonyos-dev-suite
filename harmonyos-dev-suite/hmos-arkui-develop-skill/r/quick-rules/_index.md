@@ -6,7 +6,9 @@
 > 1. **编码前**：扫 00-arkts-syntax（ArkTS 语法规则）和 01-import / 02-uicontext（最高频错误）
 > 2. **编码中**：写属性参数对照 07-attribute-params；状态管理看 05-state；列表渲染看 06-rendering；视图架构看 08-navigation/12-layout；@Builder 看 05-state；@Observed 看 05-state
 > 3. **多页面/多文件生成时**：必扫 03-component（跨文件接口重名——单类实测毁掉 11/44 失败用例）
-> 4. **检视时**：逐条对照下方检视清单
+> 4. **涉及系统 API 时**：必扫 **15-api-habit-mistakes**（文件/句柄/枚举/事件/结构体字段——跨语言习惯误用最高频）
+> 5. **写 build() 或对象字面量时**：必扫 **16-arkts-language-constraints**（ArkTS 比 TS 更严的语法约束）
+> 6. **检视时**：逐条对照下方检视清单
 
 ## 文件索引
 
@@ -27,6 +29,8 @@
 | [12-layout](12-layout.md) | 布局容器 | List/Grid/Tabs/WaterFlow 直接子组件约束、容器用法 |
 | [13-performance](13-performance.md) | 性能与可见性 | 状态变更、@Reusable/@Track、freeze、长列表策略、onVisibleAreaChange、渲染状态≠可见性 |
 | [14-deprecated](14-deprecated.md) | 废弃接口替换 | CustomDialogController/pageTransition/@ohos.*/static {} 替换 |
+| [15-api-habit-mistakes](15-api-habit-mistakes.md) | **跨语言 API 误用** | Node.js/Web 习惯搬到鸿蒙导致的签名错配：`fileIo.openSync` 返回 `File` 非数字 fd、`OpenMode.TRUNC` 非 `TRUNCATE`、`ClickEvent` 无 `stopPropagation`、`FormInfo` 无 `id`、`userAuth` 新旧接口、`DataObject` 强转 |
+| [16-arkts-language-constraints](16-arkts-language-constraints.md) | **ArkTS 语言特有约束** | `arkts-no-untyped-obj-literals` 对象字面量、`Only UI component syntax`（10905209）、`Promise<void>` 不能赋 `void`、实现 interface 缺字段、强转需类型重叠、ArkTS vs TypeScript 差异速查 |
 
 ## 编码检视清单
 
@@ -72,6 +76,20 @@
 
 ### 废弃接口
 - [ ] 不使用 CustomDialogController、pageTransition、@ohos.* 导入（见 14-deprecated）
+
+### 跨语言 API 误用（最高频，见 15-api-habit-mistakes）
+- [ ] 文件句柄用 `File` 对象 + `.fd`，没有把 `openSync` 返回值当数字（见 15）
+- [ ] 枚举成员名逐字核对过（`OpenMode.TRUNC` 而非 `TRUNCATE`）（见 15）
+- [ ] 事件回调没有调用 `ClickEvent.stopPropagation()`（改用 `onTouch`）（见 15）
+- [ ] 取结构体字段前确认字段真实存在（`FormInfo` 无 `id`/`formId`，实例 ID 从 `onAddForm` 的 IDENTITY_KEY 取）（见 15）
+- [ ] 废弃 API 的新替代已查清（`userAuth` → `getUserAuthInstance` + `IAuthCallback`）（见 15）
+
+### ArkTS 语言约束（见 16-arkts-language-constraints）
+- [ ] 所有对象字面量都有显式 interface 或 `Record<string, T>` 支撑（arkts-no-untyped-obj-literals）
+- [ ] `build()` 及 ForEach itemBuilder 内没有局部变量声明、没有三元表达式
+- [ ] `.then()` 链中要返回 Promise 的那级，返回类型标注为 `Promise<void>`
+- [ ] 强转没有用 `as unknown as`（ArkTS 禁止显式 unknown）
+- [ ] 按编译器提示改完后重新编译确认没引入新错误码
 
 ### 代码风格
 - [ ] 组件/变量命名遵循 PascalCase/camelCase

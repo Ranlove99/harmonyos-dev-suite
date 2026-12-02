@@ -1,6 +1,6 @@
 ---
 name: hmos-arkui-develop-skill
-description: REQUIRED before writing the first .ets file of a session. Fatal gotchas list + API quick-reference for HarmonyOS ArkTS/ArkUI development. Load this skill when writing or modifying .ets files, porting TypeScript to ArkTS, or building any ArkUI page, component, layout, navigation, dialog, state-driven UI, or animation. Covers ArkTS linter rules, forbidden syntax, null safety, struct/@Component constraints, V1/V2 state management, rendering control, API parameter correctness, and UI quality. Triggers — .ets, ArkTS, ArkUI, HarmonyOS, struct, @Component, TS-to-ArkTS migration, ArkUI build error, runtime crash.
+description: REQUIRED before writing the first .ets file of a session. Fatal gotchas list + API quick-reference for HarmonyOS ArkTS/ArkUI development. Load this skill when writing or modifying .ets files, porting TypeScript to ArkTS, or building any ArkUI page, component, layout, navigation, dialog, state-driven UI, or animation. Covers ArkTS linter rules, forbidden syntax, null safety, struct/@Component constraints, V1/V2 state management, rendering control, API parameter correctness, cross-language API habit mistakes (Node.js/Web signatures that differ in HarmonyOS), and UI quality. Triggers — .ets, ArkTS, ArkUI, HarmonyOS, struct, @Component, TS-to-ArkTS migration, ArkUI build error, runtime crash, fileIo openSync, FormInfo, userAuth, ClickEvent, OpenMode.
 ---
 
 # ArkTS/ArkUI 编码约束
@@ -25,6 +25,48 @@ description: REQUIRED before writing the first .ets file of a session. Fatal got
 | animateTo / transition | 09-animation | 07-attribute-params（curve 必须枚举等） |
 | 手势 / 拖拽 | 10-gesture | 11-extension（手势绑定、拖拽冲突） |
 | import / router / promptAction | — | 01-import（kit 路径）+ 02-uicontext（全局接口替换） |
+| **文件 / 句柄 / 沙箱读写** | — | **15-api-habit-mistakes**（openSync 返回 File 非数字 fd、OpenMode.TRUNC） |
+| **桌面卡片 / widget** | — | **15-api-habit-mistakes**（FormInfo 无 id、formId 在 RunningFormInfo） |
+| **生物识别 / 权限认证** | — | **15-api-habit-mistakes**（userAuth 新旧两套接口） |
+| **写 build() / 对象字面量** | — | **16-arkts-language-constraints**（10905209、arkts-no-untyped-obj-literals） |
+
+## 系统 API 签名必须查本地声明，禁止凭跨语言记忆
+
+> 2026-12-02 实测：一次真实工程 27 处编译 ERROR，**16 处**是把 Node.js / Web / Python 的
+> 同名 API 习惯直接搬到鸿蒙导致的**签名错配**，且呈"同一类反复错"（9 处 openSync、
+> 3 处 TRUNCATE、4 处 stopPropagation）——这是记忆模板被复用，不是手滑。
+
+**查声明文件的位置**：
+- 通用 API：`<SDK>/default/openharmony/ets/api/*.d.ts`
+- **UI 组件与事件类型**：`<SDK>/default/openharmony/ets/component/common.d.ts`
+- **kit 聚合声明（决定 `xxx` 实际指向谁）**：`<SDK>/default/openharmony/ets/kits/@kit.*.d.ts`
+
+**`kit` 聚合声明是判定真实签名的关键**——同名导出在不同 kit 里可能指向不同模块。
+只 grep 单个模块文件会得出错误结论（`fileio.openSync` 返回 number，
+但 `@kit.CoreFileKit` 的 `fileIo` 实际来自 `@ohos.file.fs`，返回 `File`）。
+
+```bash
+grep -n "import fileIo" <SDK>/default/openharmony/ets/kits/@kit.CoreFileKit.d.ts
+```
+
+**六个高频签名错配**（详见 `r/quick-rules/15-api-habit-mistakes.md`）：
+
+| ❌ 凭记忆写的 | ✅ 实际签名（实测） |
+|---|---|
+| `let fd: number = fileIo.openSync(...)` | 返回 **`File` 对象**，句柄取 `file.fd`；`closeSync(file)` 收对象不收 fd |
+| `fileIo.OpenMode.TRUNCATE` | 枚举成员是 **`TRUNC`**（0o1000） |
+| `e.stopPropagation()` on `ClickEvent` | **`ClickEvent` 无此方法**；改用 `.onTouch((e: TouchEvent) => e.stopPropagation())` |
+| `formInfo.id` / `formInfo.formId` | `FormInfo` **两者都没有**；实例 ID 从 `onAddForm` 的 `want.parameters[formInfo.FormParam.IDENTITY_KEY]` 取 |
+| `userAuth.getAuthInstance()` 单参 + `on/off/start` | 旧接口已废弃；用 `getUserAuthInstance(AuthParam, WidgetParam)` + `IAuthCallback.onResult(result: UserAuthResult)` |
+| `dataObject as unknown as Record<string, Object>` | **ArkTS 禁止显式 `unknown`**（`arkts-no-any-unknown`）；改为保留创建时的 `source` 引用直接读写 |
+
+**ArkTS 比 TypeScript 更严**（详见 `r/quick-rules/16-arkts-language-constraints.md`）：
+对象字面量需显式 interface 或 `Record<string, T>` 支撑（`arkts-no-untyped-obj-literals`）、
+`build()` 及 ForEach itemBuilder 内只能写 UI 组件语法（**10905209**）、
+`.then()` 链中要返回 Promise 的那级须标注 `Promise<void>`。
+
+> ⚠️ **编译器提示的修法本身可能违反 ArkTS 规则**（`as unknown as` 就是实例）。
+> 每次按提示改完**必须重新编译**，确认没引入新的错误码。
 
 ## 高频错误及约束
 
@@ -73,5 +115,23 @@ description: REQUIRED before writing the first .ets file of a session. Fatal got
 24. 传给组件构造/API 的对象字面量，字段名与 Options 类型逐字一致
 25. 回调参数类型用编译器声明的联合类型，不自行收窄（如 `onChange(index: number)` → 实际签名是 `onChange(index: number | string)`）
 26. **构造参数字段名不能凭记忆编造**——实测高发：`TimePicker({ useMilitaryTime: true })` ❌（useMilitaryTime 是 TimePickerDialog 的字段）；`Tabs(this.tabsController)` ❌（构造参数是 `{ controller: ... }`）；`MenuItem({ value: '复制', icon: $r(...) })` ❌（正确字段是 content + startIcon）；`Shape({ viewPort: {...} })` ❌（viewPort 是链式方法）；`PersistentStorage.persistProps([{ key: 'k', default: 'v' }])` ❌（正确字段是 defaultValue）
+
+### 跨语言习惯误用（2026-12-02 实测高频，见 15-api-habit-mistakes）
+
+27. **文件句柄是 `File` 对象不是数字**——`fileIo.openSync()` 返回 `File`，句柄取 `file.fd`，`closeSync(file)` 收对象不收 fd。误写成 `let fd: number = ...` → **10505001**（9 处高发）
+28. **`OpenMode.TRUNC` 不是 `TRUNCATE`**——枚举成员逐字核对（TRUNC=0o1000，另有 READ_ONLY/WRITE_ONLY/READ_WRITE/CREATE/APPEND/NONBLOCK/DIR/NOFOLLOW/SYNC）
+29. **`ClickEvent` 没有 `stopPropagation()`**——Web 肌肉记忆误用。改用 `.onTouch((e: TouchEvent) => e.stopPropagation())`；**不要用 `HitTestMode.Block`**（会连子元素一起挡掉）
+30. **取结构体字段前先确认字段真实存在**——`FormInfo` 既无 `id` 也无 `formId`；实例 ID 从 `onAddForm` 的 `want.parameters[formInfo.FormParam.IDENTITY_KEY]` 取（`getFormsInfo()` 返回的是卡片**配置**不是实例）
+31. **废弃 API 有新替代**——`userAuth` 旧 `getAuthInstance()`/`on`/`off`/`start` 已废弃，改用 `getUserAuthInstance(AuthParam, WidgetParam)` + `IAuthCallback.onResult(result: UserAuthResult)` 单参数回调
+32. **同名 API 在不同 kit 里可能指向不同模块**——`@kit.CoreFileKit` 的 `fileIo` 来自 `@ohos.file.fs`（新），而 `@ohos.fileio` 是旧模块，`openSync` 返回类型相反。查证：`grep -n "import fileIo" <SDK>/default/openharmony/ets/kits/@kit.CoreFileKit.d.ts`
+
+### ArkTS 特有约束（比 TS 更严，见 16-arkts-language-constraints）
+
+33. **对象字面量需显式类型支撑**——用 interface 或 `Record<string, T>`（值类型要匹配，字符串值不能用 `Record<string, number>`）→ **10605038 arkts-no-untyped-obj-literals**
+34. **`build()` 及 ForEach itemBuilder 内只能写 UI 组件语法**——不能声明 `let`/`const`、不能用三元 → **10905209**。计算逻辑全部搬到 @Builder 或普通方法
+35. **`.then()` 链中要返回 Promise 的那级，返回类型标 `Promise<void>`**——标 `void` 会报 `Promise<void>` 不能赋给 `void`。链条长时改用 `async/await`
+36. **实现系统 interface 要写全必填字段**——`.d.ts` 里 `field:` 是必填、`field?:` 是可选，别漏 `type` 这类"看起来可选"的
+37. **强转不要用 `as unknown as`**——ArkTS 禁止显式 `unknown`（`arkts-no-any-unknown`）；改为保留创建时的源对象引用直接读写
+38. **按编译器提示改完必须重新编译**——提示本身可能违反 ArkTS 规则（`as unknown as` 即实例），别信提示就收工
 
 详细规则文件索引见 `r/quick-rules/_index.md`。
